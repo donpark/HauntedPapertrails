@@ -1,9 +1,12 @@
 # Papertrails, multiplayer fork
 
+**[Play this fork](https://donpark.github.io/papertrails/)**
+
 A fork of [xikhar/papertrails](https://github.com/xikhar/papertrails) where you share the paper world with ghosts
-(see [below](#multiplayer-fork-ghosts-that-possess-anything)). Upstream's demo,
-[xikhar.github.io/papertrails](https://xikhar.github.io/papertrails/), is the original single-player game without
-these changes.
+(see [below](#multiplayer-fork-ghosts-that-possess-anything)). GitHub Pages can only host the game, not the room
+server, so the demo plays alone until it is pointed at one (`?server=wss://your-host/mp`, see
+[Deploying](#deploying)). Upstream's original single-player game is at
+[xikhar.github.io/papertrails](https://xikhar.github.io/papertrails/).
 
 <img src="screenshots/hero.png" alt="Papertrails — a traveller exploring the paper world" width="100%">
 
