@@ -1,5 +1,6 @@
 // Pop-up Atlas composition root.
 // URL params: ?seed=N  ?quality=low|med|high  ?mute=1  ?hint=0  ?night=1  ?life=0  ?animals=0
+//             multiplayer: ?mp=0 (off)  ?room=name  ?name=you  ?server=wss://host/mp
 import * as THREE from 'three';
 import { CONFIG, QUALITY, TILE_SIZE } from './core/config.js';
 import { bus } from './core/events.js';
@@ -22,6 +23,7 @@ import { createLife } from './life/life.js';
 import { createAnimals } from './life/animals.js';
 import { createGame } from './game/index.js';
 import { createViews } from './camera/views.js';
+import { createMultiplayer } from './mp/index.js';
 // Allocation-free two-dimensional length.
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
 
@@ -44,6 +46,9 @@ async function boot() {
   const materials = createMaterials({ quality });
   const assets = await loadAssets({ materials, renderer, quality });
   materials.setTextures(assets.textures);
+  // multiplayer: a pristine copy of the traveller cut-out for other players' travellers (createTraveller re-parents
+  // the shared asset's limbs under pivots, so the copy is taken before that)
+  const travellerSource = assets.traveller.clone(true);
   const lights = createLights({ scene, quality });
   const wfc = createWFC({ seed });
   const world = createWorld({ scene, assets, wfc, materials, quality });
@@ -103,7 +108,9 @@ async function boot() {
     game.update(dt);
     lights.update(dt, traveller, follow.camera);
     materials.update(dt);
+    if (mp) mp.update(dt); // last: other players' bodies, your body's look, voices
   }
+  let mp = null;
 
   function render(dt) {
     post.setFocus(follow.focusPoint);
@@ -160,6 +167,12 @@ async function boot() {
   if (life) life.update(0, traveller.position, follow.camera);
   lights.update(0, traveller, follow.camera);
   render(0);
+  // multiplayer joins once the traveller stands at the start, so a new room's traveller begins there
+  if (params.get('mp') !== '0') {
+    try { mp = createMultiplayer({ scene, world, traveller, travellerSource, animals, follow, controls, assets, materials, lights, game, seed }); } catch (err) { console.error('[mp] off:', err); }
+  }
+  // console / checks
+  window.__atlas = { scene, renderer, world, traveller, animals, game, follow, controls, lights, daynight, life, state, bus, config: CONFIG, get mp() { return mp; } };
   loop.start();
 }
 

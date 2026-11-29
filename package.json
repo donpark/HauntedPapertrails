@@ -3,17 +3,22 @@
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Papertrails - a paper traveller walks across an endless pop-up book (Three.js walking toy)",
+  "description": "Papertrails - a paper traveller walks across an endless pop-up book; multiplayer fork: ghosts possess anything, with positional voice (Three.js)",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "start": "node server/index.js",
+    "test": "node --test server/",
+    "test:e2e": "node tests/mp.e2e.mjs"
   },
   "dependencies": {
-    "three": "^0.187.0"
+    "three": "^0.187.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
+    "playwright-core": "1.56",
     "vite": "^8.3.8"
   }
 }

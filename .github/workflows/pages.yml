@@ -24,6 +24,10 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm run build
+        env:
+          # multiplayer: a room server for the static site (repo variable MP_SERVER, e.g. wss://rooms.example.com/mp).
+          # Unset: the Pages build is the single-player game (?server=wss://host/mp still joins a room).
+          VITE_MP_SERVER: ${{ vars.MP_SERVER }}
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:

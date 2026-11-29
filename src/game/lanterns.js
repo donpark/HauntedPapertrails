@@ -303,7 +303,7 @@ export function createLanterns(ctx) {
         if (!on[e]) continue;
         if (!lit[e]) {
           const dx = lX[e] - p.x; const dz = lZ[e] - p.z;
-          if (dt > 0 && dx * dx + dz * dz < r2 && now - lSince[e] >= C.riseDelay && ctx.game.armed !== false) catchLamp(e); // armed: not before his first steps (index.js)
+          if (dt > 0 && dx * dx + dz * dz < r2 && now - lSince[e] >= C.riseDelay && ctx.game.armed !== false && ctx.game.canCollect !== false) catchLamp(e); // armed: not before his first steps (index.js)
         }
         if (lT[e] >= 0) {
           lT[e] += dt;

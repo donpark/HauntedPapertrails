@@ -69,17 +69,27 @@ function addPlaceholderLimbs(model, materials) {
   limb('arm_r', 0.06, H * 0.3, -0.1, H * 0.63, 0, cream);
 }
 
-export function createTraveller({ scene, assets, world, materials }) {
+/**
+ * A walking paper body. The local player's body reads the keyboard / click input through update(); every other body
+ * (another player's, or one nobody plays right now) is driven from the network through follow().
+ *   model     the cut-out to animate (default: the shared traveller asset). Any Object3D works: parts named like the
+ *             traveller's limbs swing, everything else rides on the whole card (hop, lean, roll, twist).
+ *   collide   false = a kinematic body that never tests the walk field (network-driven replicas).
+ *   localSpeed true = Shift / Ctrl (state.speedMul) change this body's speed: only the one the keyboard drives.
+ */
+export function createTraveller({ scene, assets, world, materials, model: own = null, collide = true, localSpeed = true, name = 'traveller' }) {
   const C = CONFIG.player;
   const group = new THREE.Group();
-  group.name = 'traveller-root';
+  group.name = name + '-root';
   const rig = new THREE.Group();
-  rig.name = 'traveller-rig';
-  const model = assets.traveller;
+  rig.name = name + '-rig';
+  const model = own || assets.traveller;
   // user: the pale standee disc under the feet read as a weird white circle -> hidden
   model.traverse((o) => { if (/base_tab/.test(o.name)) o.visible = false; });
+  /** Per-body tuning: speedMul scales the walking speed, rooted = the body never walks (trees, houses, rocks ...). */
+  const tuning = { speedMul: 1, rooted: false, ghost: false, steps: true }; // steps: false = no footfall sounds (a ghost)
 
-  if (model.getObjectByName('body_side') && !findPart(model, 'leg_l') && materials && materials.paper) {
+  if (!own && model.getObjectByName('body_side') && !findPart(model, 'leg_l') && materials && materials.paper) {
     try { addPlaceholderLimbs(model, materials); } catch (err) { /* limbs are optional */ }
   }
 
@@ -181,7 +191,9 @@ export function createTraveller({ scene, assets, world, materials }) {
   // we stand (so we can always walk OUT of a tight or bad spot, never deeper into one). A rejected step slides along
   // the field gradient; a head-on hit walks round the obstacle on one side, chosen once (sidleSide) and kept.
   const R = C.radius;
-  const clearance = typeof world.clearance === 'function' ? (x, z) => world.clearance(x, z) : (x, z) => (world.isWalkable(x, z) ? R : -0.05);
+  const field = typeof world.clearance === 'function' ? (x, z) => world.clearance(x, z) : (x, z) => (world.isWalkable(x, z) ? R : -0.05);
+  // a kinematic replica, or a ghost (tuning.ghost), floats through everything
+  const clearance = (x, z) => (!collide || tuning.ghost ? 9 : field(x, z));
   const room = (x, z) => { const c = clearance(x, z); return c > R ? R : c; };
   let curC = NaN; // clearance where we stand (NaN = unknown)
   let blocked = false; // sliding / sidling since the last run of free steps
@@ -363,6 +375,7 @@ export function createTraveller({ scene, assets, world, materials }) {
     velocity,
     /** Unit vector of the last movement direction on XZ (never zero). */
     moveDir,
+    tuning,
     get heading() { return heading; },
     get speed() { return actualSpeed; },
     /** Walk-cycle state for checks: phase (rad, a foot lands at k*PI), blend 0..1, lean/roll (rad). */
@@ -383,15 +396,15 @@ export function createTraveller({ scene, assets, world, materials }) {
     update(dt, input) {
       if (!(dt > 0)) return;
       clock += dt;
-      let ix = (input && input.x) || 0;
-      let iz = (input && input.z) || 0;
+      let ix = (input && !tuning.rooted && input.x) || 0;
+      let iz = (input && !tuning.rooted && input.z) || 0;
       const il = hypot2(ix, iz);
       if (il > 1) { ix /= il; iz /= il; }
 
       // -- shortfall pass: rounding an obstacle. Held against a wall, a corner or a bank for roundAfter seconds, he follows
       // its outline (the contour of the clearance field, one hand kept) until he is past the point where he was held and
       // the way on is free, then walks on. Gives up after roundMax units; a new input direction starts afresh.
-      const SPD = C.speed * (state.speedMul || 1); // Shift = run, Ctrl toggle = stroll (controls.js)
+      const SPD = C.speed * (localSpeed ? state.speedMul || 1 : 1) * tuning.speedMul; // Shift = run, Ctrl toggle = stroll (controls.js)
       let wx = ix; let wz = iz; let wsp = SPD;
       if (C.round !== false) {
         const q = group.position;
@@ -484,6 +497,51 @@ export function createTraveller({ scene, assets, world, materials }) {
         moved = hypot2(mx, mz);
         if (!free) { velocity.x = mx / dt; velocity.z = mz / dt; } // keep only what the obstacle allowed
       } else { velocity.x = 0; velocity.z = 0; }
+      animate(dt, moved, ox, oz);
+    },
+    /**
+     * Network-driven move: glide toward (tx, tz) facing heading th, and animate the walk from the distance really
+     * covered, exactly like a walked body. A target more than `snap` away is jumped to (a teleport, or a lost packet run).
+     */
+    follow(dt, tx, tz, th, snap = 3) {
+      if (!(dt > 0)) return;
+      clock += dt;
+      const p = group.position;
+      const ox = p.x; const oz = p.z;
+      if (hypot2(tx - ox, tz - oz) > snap) { api.teleport(tx, tz); heading = th; applyPose(); return; }
+      const k = 1 - Math.exp(-14 * dt);
+      p.x += (tx - p.x) * k; p.z += (tz - p.z) * k;
+      const moved = hypot2(p.x - ox, p.z - oz);
+      velocity.x = (p.x - ox) / dt; velocity.z = (p.z - oz) / dt;
+      let d = th - heading;
+      d = Math.atan2(Math.sin(d), Math.cos(d));
+      const dh = d * (1 - Math.exp(-C.turnRate * dt));
+      heading += dh;
+      if (heading > Math.PI) heading -= TWO_PI; else if (heading < -Math.PI) heading += TWO_PI;
+      yawRate += (dh / dt - yawRate) * (1 - Math.exp(-20 * dt));
+      animate(dt, moved, ox, oz);
+    },
+    /** Instantly move to world (x,z), zero velocity. Optional facing direction (dx,dz). */
+    teleport(x, z, dx, dz) {
+      groundY = world.heightAt(x, z) || 0;
+      group.position.set(x, groundY, z);
+      velocity.set(0, 0, 0);
+      resetPose();
+      if (dx !== undefined && (dx || dz)) {
+        const l = hypot2(dx, dz);
+        moveDir.set(dx / l, 0, dz / l);
+        heading = Math.atan2(moveDir.x, moveDir.z);
+      }
+      applyPose();
+    },
+    /** Face heading th (radians, rotation.y) at once. */
+    setHeading(th) { heading = th; applyPose(); },
+    dispose() { scene.remove(group); },
+  };
+
+  /** The second half of a tick, shared by walked and network-driven bodies: ground height, gait, footfalls, springs. */
+  function animate(dt, moved, ox, oz) {
+      const p = group.position;
       actualSpeed = moved / dt;
       if (actualSpeed > 0.2) moveDir.set((p.x - ox) / moved, 0, (p.z - oz) / moved);
 
@@ -504,7 +562,7 @@ export function createTraveller({ scene, assets, world, materials }) {
         let foot = -1;
         if (before < Math.PI && phase >= Math.PI) foot = 1;
         if (phase >= TWO_PI) { phase -= TWO_PI; foot = 0; }
-        if (foot >= 0 && actualSpeed > 0.3) {
+        if (foot >= 0 && actualSpeed > 0.3 && tuning.steps) {
           bus.emit('step', { x: p.x, z: p.z, foot, speed: actualSpeed, surface: world.surfaceAt ? world.surfaceAt(p.x, p.z) : 'grass' });
         }
       } else if (phase !== 0) {
@@ -545,22 +603,7 @@ export function createTraveller({ scene, assets, world, materials }) {
       if (lanZ > lanMax) { lanZ = lanMax; lanVZ = 0; } else if (lanZ < -lanMax) { lanZ = -lanMax; lanVZ = 0; }
 
       applyPose();
-    },
-    /** Instantly move to world (x,z), zero velocity. Optional facing direction (dx,dz). */
-    teleport(x, z, dx, dz) {
-      groundY = world.heightAt(x, z) || 0;
-      group.position.set(x, groundY, z);
-      velocity.set(0, 0, 0);
-      resetPose();
-      if (dx !== undefined && (dx || dz)) {
-        const l = hypot2(dx, dz);
-        moveDir.set(dx / l, 0, dz / l);
-        heading = Math.atan2(moveDir.x, moveDir.z);
-      }
-      applyPose();
-    },
-    dispose() { scene.remove(group); },
-  };
+  }
   applyPose();
   return api;
 }

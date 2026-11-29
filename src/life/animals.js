@@ -814,6 +814,8 @@ export function createAnimals({ scene, renderer, world, traveller, daynight, ass
       const sl = slots[i];
       if (!sl.live) continue;
       nLive++;
+      // multiplayer: a player is this animal right now - their body draws it, this slot only keeps its place
+      if (suppressed.size && suppressed.has(sl.spec.key)) { if (sl.stale) release(sl); else { sl.s = 0; hide(sl); } continue; }
       const sp = sl.sp; const set = sl.set;
       const want = !sl.stale && (sl.st === ST_FOLLOW || riseAt(sl.x, sl.z) >= C.riseAt);
       if (want) sl.s = Math.min(1, sl.s + dt * C.popRate); else sl.s = Math.max(0, sl.s - dt * C.hideRate);
@@ -1022,7 +1024,84 @@ export function createAnimals({ scene, renderer, world, traveller, daynight, ass
     rectAttr.needsUpdate = true;
   }
 
+  // ---- multiplayer: animals players can become ------------------------------------------------------------------
+  const suppressed = new Set(); // spec keys a player's body stands in for
+  /** A stand-alone card of one animal (species + coat) for a player's body. update() picks the frame and the facing. */
+  function makeCard(species, art) {
+    const sets = SETS[species];
+    if (!sets || !tex) return null;
+    const set = sets.find((q) => q.art === art) || sets[0];
+    const sp = SPEC[species];
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', geo.getAttribute('position'));
+    g.setAttribute('normal', geo.getAttribute('normal'));
+    g.setAttribute('uv', geo.getAttribute('uv'));
+    g.setIndex(geo.getIndex());
+    const rect = new Float32Array(16);
+    const rectA = new THREE.BufferAttribute(rect, 4);
+    rectA.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aRect', rectA);
+    const card = new THREE.Mesh(g, mat);
+    card.name = 'card:' + species;
+    card.castShadow = C.shadows !== false;
+    card.receiveShadow = true;
+    card.customDepthMaterial = depthMat;
+    card.frustumCulled = false;
+    const root = new THREE.Group();
+    root.name = 'animal:' + species;
+    root.add(card);
+    const k = C.scale * (sp.size || 1);
+    let left = false; let last = null; let lastLeft = null;
+    const height = set.stand.h * k;
+    return {
+      object: root, species, art: set.art, height,
+      /** moving: walking now; phase: gait phase (rad); dirX: screen-right part of the heading (sets the facing). */
+      update(moving, phase, dirX, hop) {
+        if (dirX < -0.2) left = true; else if (dirX > 0.2) left = false;
+        let pose = set.stand;
+        if (moving) pose = set.air && sp.air ? set.air : set.walk[Math.floor(phase / Math.PI) & 1] || set.stand;
+        else if (set.idle.length) pose = set.idle[0];
+        card.position.y = C.lift + (moving && (sp.hop || 0) > 0.02 ? Math.abs(Math.sin(phase)) * (sp.hop || 0) * (hop || 1) : 0);
+        if (pose === last && left === lastLeft) return;
+        last = pose; lastLeft = left;
+        const w = pose.w * k; const h = pose.h * k;
+        const a = left ? 1 - pose.a : pose.a;
+        card.scale.set(w, h, 1);
+        card.position.x = -a * w;
+        for (let v = 0; v < 4; v++) {
+          const q = v * 4;
+          if (left) { rect[q] = pose.u0 + pose.du; rect[q + 2] = -pose.du; } else { rect[q] = pose.u0; rect[q + 2] = pose.du; }
+          rect[q + 1] = pose.v0; rect[q + 3] = pose.dv;
+        }
+        rectA.needsUpdate = true;
+      },
+      dispose() { g.dispose(); },
+    };
+  }
+
   const api = {
+    /** multiplayer: keep the animal of spec key `key` off the page (on = true) while a player's body draws it. */
+    suppress(key, on) { if (on) suppressed.add(key); else suppressed.delete(key); },
+    /** multiplayer: standing animals near (x, z) within r, nearest first: [{ key, species, art, x, y, z, face, d }]. */
+    near(x, z, r) {
+      const out = [];
+      for (let i = 0; i < N; i++) {
+        const sl = slots[i];
+        if (!sl.live || sl.s < 0.5 || sl.spec.key < 0 || suppressed.has(sl.spec.key)) continue;
+        const d = Math.hypot(sl.x - x, sl.z - z);
+        if (d <= r) out.push({ key: sl.spec.key, species: sl.spec.id, art: sl.set.art, x: sl.x, y: sl.y, z: sl.z, face: sl.faceK < 0 ? -1 : 1, d });
+      }
+      out.sort((a, b) => a.d - b.d);
+      return out;
+    },
+    makeCard,
+    /** multiplayer: walking speed of a species for a player, as a multiple of the traveller's (rooted when 0). */
+    speedFor(species) {
+      const sp = SPEC[species];
+      if (!sp) return 1;
+      const run = sp.run || sp.speed * 4;
+      return Math.max(0.45, Math.min(1.45, run / 1.8));
+    },
     /** Resolves (true / false) when the sprite sheet is in. Never rejects. */
     ready,
     mesh,

@@ -572,7 +572,7 @@ vec3 scrapBend( vec3 p ) {
         }
         if (sl.s <= 0) { const o = sl.i * 16; M[o] = M[o + 2] = M[o + 5] = M[o + 8] = M[o + 10] = 0; continue; }
         live++;
-        if (!modal && sl.s > 0.5 && d2 < pick2) { pick(sl); if (sl.state !== PICK) continue; }
+        if (!modal && ctx.game.canCollect !== false && sl.s > 0.5 && d2 < pick2) { pick(sl); if (sl.state !== PICK) continue; } // multiplayer: only the traveller picks up
         // pop: overshoot a little, like a card springing up
         const u = sl.s; const k = u - 1;
         const pop = 1 + 2.4 * k * k * k + 1.4 * k * k;

@@ -681,7 +681,7 @@ export function createAtlasMap(ctx) {
   let drag = null;
   function onKeyDown(e) {
     if (e.ctrlKey || e.metaKey || e.altKey) return;
-    if (e.code === 'Tab' || e.code === 'KeyE') {
+    if (e.code === 'Tab') { // multiplayer: E (also a map key upstream) now possesses things
       e.preventDefault();
       if (!e.repeat) api.toggle();
       return;

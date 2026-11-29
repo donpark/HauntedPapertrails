@@ -632,6 +632,14 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     const meshes = [];
     const inst = [];
     g.traverse((o) => { if (renderable(o) && o.visible !== false) { meshes.push(o); inst.push(addInstance(o)); } });
+    // multiplayer: the top flap (child of the tile root) each mesh rides on, so one whole piece - a tree with its crossed
+    // cards, a house wall - can be hidden while a player inhabits it, and copied as that player's body
+    const flapOf = new Int16Array(meshes.length).fill(-1);
+    for (let i = 0; i < meshes.length; i++) {
+      let top = meshes[i];
+      while (top.parent && top.parent !== g) top = top.parent;
+      if (top.parent === g) flapOf[i] = g.children.indexOf(top);
+    }
     // instances that ride on a swaying (or spinning) flap: only these get new matrices while the tile idles
     const swayIdx = [];
     const sway = fold.sway || [];
@@ -676,7 +684,7 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
       room = new Float32Array(meshes.length); roomH = new Float32Array(meshes.length); roomW = new Float32Array(meshes.length);
       for (let i = 0; i < meshes.length; i++) { const d = sp.card[i] !== null ? dims.get(sp.card[i]) : undefined; if (d) { roomH[i] = d[0]; roomW[i] = d[1]; } }
     }
-    return { card: sp.card, cardS: sp.cardS, cardJ: sp.cardJ, cardP: sp.cardP, thin: sp.thin, thinAny: sp.thinAny, room, roomH, roomW, roomOn: false, cls, bushy, keep, hide: null, key: '', cx: 0, cz: 0, cell: null, group: g, fold, info, model, meshes, inst, shown: false, pending: false, guard: false, held: 0, timer: 0, dirty: false, index: -1, flipAt: -1e9, biome: 0, swayIdx: Int16Array.from(swayIdx), spins, wind: 1, cy: 1, sy: 0 };
+    return { card: sp.card, cardS: sp.cardS, cardJ: sp.cardJ, cardP: sp.cardP, thin: sp.thin, thinAny: sp.thinAny, room, roomH, roomW, roomOn: false, cls, bushy, keep, hide: null, flapOf, key: '', cx: 0, cz: 0, cell: null, group: g, fold, info, model, meshes, inst, shown: false, pending: false, guard: false, held: 0, timer: 0, dirty: false, index: -1, flipAt: -1e9, biome: 0, swayIdx: Int16Array.from(swayIdx), spins, wind: 1, cy: 1, sy: 0 };
   }
 
   /**
@@ -841,11 +849,49 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     if (rec.shown === on) return;
     rec.shown = on;
     if (on) writeMatrices(rec);
-    const hide = rec.hide;
-    for (let i = 0; i < rec.inst.length; i++) rec.inst[i].b.mesh.setVisibleAt(rec.inst[i].id, on && !(hide && hide[i]));
+    applyVisibility(rec);
     book.setHold(rec.cx, rec.cz, on);
     if (!on) book.setTwin(rec.cx, rec.cz, 1);
   }
+
+  // ---- multiplayer: pieces a player inhabits are hidden here (their body draws them instead) --------------------
+  /** 'cx,cz' -> Set of top-flap indices hidden on that cell. Kept by cell, not by record: records are pooled. */
+  const hiddenFlaps = new Map();
+  function applyVisibility(rec) {
+    const on = rec.shown; const hide = rec.hide;
+    const hf = hiddenFlaps.get(rec.cx + ',' + rec.cz);
+    for (let i = 0; i < rec.inst.length; i++) {
+      const v = on && !(hide && hide[i]) && !(hf && hf.has(rec.flapOf[i]));
+      rec.inst[i].b.mesh.setVisibleAt(rec.inst[i].id, v);
+    }
+  }
+  const _pb = new THREE.Box3();
+  const _pm = new THREE.Matrix4();
+  /** The standing pieces of a live record: [{ flap, name, meshes: [i...] }] (thinned / culled cards and base prints left out). */
+  function flapsOf(rec) {
+    const out = []; const at = new Map();
+    for (let i = 0; i < rec.meshes.length; i++) {
+      const f = rec.flapOf[i];
+      if (f < 0 || (rec.hide && rec.hide[i]) || (rec.thin && rec.thin[i] === 1) || isBaseMesh(rec.meshes[i])) continue;
+      let e = at.get(f);
+      if (!e) { e = { flap: f, name: String(rec.group.children[f].name || '').replace(/^.*__/, ''), meshes: [] }; at.set(f, e); out.push(e); }
+      e.meshes.push(i);
+    }
+    return out;
+  }
+  /** World box of a piece as drawn (into _pb). */
+  function pieceBox(rec, e) {
+    _pb.makeEmpty();
+    for (const i of e.meshes) {
+      const geo = rec.meshes[i].geometry;
+      if (!geo.boundingBox) geo.computeBoundingBox();
+      api.drawnMatrix(rec, i, _pm);
+      _box3.copy(geo.boundingBox).applyMatrix4(_pm);
+      _pb.union(_box3);
+    }
+    return _pb;
+  }
+  const _box3 = new THREE.Box3();
 
   /**
    * fixer (biome pass): per-biome prop allowlist for the generic tiles (paths, rivers, meadow, rocks ...), whose pieces are
@@ -1248,6 +1294,67 @@ export function createWorld({ scene, assets, wfc, materials, quality }) {
     wfc,
     /** game-hook(lanterns): the live tile record of a cell (meshes + batch instances), or null. Read only. */
     tileRecord: lookup,
+    /** multiplayer: hide (on = true) or show again one standing piece (top flap `flap`) of cell (cx, cz). */
+    setPieceHidden(cx, cz, flap, on) {
+      const k = cx + ',' + cz;
+      let set = hiddenFlaps.get(k);
+      if (on) { if (!set) hiddenFlaps.set(k, (set = new Set())); set.add(flap); } else if (set) { set.delete(flap); if (!set.size) hiddenFlaps.delete(k); }
+      const rec = lookup(cx, cz);
+      if (rec !== null && rec.shown) applyVisibility(rec);
+    },
+    /**
+     * multiplayer: standing pieces of the risen tiles near (x, z), nearest first, within r:
+     * [{ cx, cz, flap, name, x, z, d, top }] (x, z = middle of the piece's foot as drawn, top = its height).
+     */
+    piecesNear(x, z, r) {
+      const out = [];
+      for (let k = 0; k < activeList.length; k++) {
+        const rec = activeList[k];
+        if (!rec.shown || rec.fold.target !== 1 || !rec.fold.settled) continue;
+        const ex = rec.cx * TILE_SIZE - x; const ez = rec.cz * TILE_SIZE - z;
+        if (ex * ex + ez * ez > (r + TILE_SIZE) * (r + TILE_SIZE)) continue;
+        const hf = hiddenFlaps.get(rec.cx + ',' + rec.cz);
+        for (const e of flapsOf(rec)) {
+          if (hf && hf.has(e.flap)) continue;
+          const b = pieceBox(rec, e);
+          if (b.isEmpty() || b.max.y < 0.12) continue; // flat prints and kerbs
+          const px = (b.min.x + b.max.x) / 2; const pz = (b.min.z + b.max.z) / 2;
+          // distance to the piece's footprint, not its middle: a long fence is reached from anywhere along it
+          const dx = Math.max(b.min.x - x, 0, x - b.max.x); const dz = Math.max(b.min.z - z, 0, z - b.max.z);
+          const d = Math.sqrt(dx * dx + dz * dz);
+          if (d > r) continue;
+          out.push({ cx: rec.cx, cz: rec.cz, flap: e.flap, name: e.name, model: rec.model, x: px, z: pz, y: b.min.y, d, top: b.max.y - b.min.y, w: Math.max(b.max.x - b.min.x, b.max.z - b.min.z) });
+        }
+      }
+      out.sort((a, b) => a.d - b.d);
+      return out;
+    },
+    /**
+     * multiplayer: a stand-alone copy of one standing piece as drawn right now, for a player's body:
+     * { object (origin at the middle of the piece's foot), x, y, z, top } or null when the tile is not up.
+     */
+    pieceReplica(cx, cz, flap) {
+      const rec = lookup(cx, cz);
+      if (rec === null || !rec.shown) return null;
+      const e = flapsOf(rec).find((q) => q.flap === flap);
+      if (!e) return null;
+      const b = pieceBox(rec, e);
+      const bx = (b.min.x + b.max.x) / 2; const by = b.min.y; const bz = (b.min.z + b.max.z) / 2;
+      const root = new THREE.Group();
+      root.name = 'piece:' + e.name;
+      for (const i of e.meshes) {
+        const src = rec.meshes[i];
+        const m = new THREE.Mesh(src.geometry, src.material);
+        m.name = src.name;
+        api.drawnMatrix(rec, i, _pm);
+        _pm.elements[12] -= bx; _pm.elements[13] -= by; _pm.elements[14] -= bz;
+        m.matrixAutoUpdate = false;
+        m.matrix.copy(_pm);
+        m.castShadow = true; m.receiveShadow = true;
+        root.add(m);
+      }
+      return { object: root, name: e.name, model: rec.model, x: bx, y: by, z: bz, top: b.max.y - b.min.y };
+    },
     /** Stream tiles around the traveller and advance every fold spring. */
     update(dt, travellerPos, moveDir) {
       const jump = !last.valid || hypot2(travellerPos.x - last.px, travellerPos.z - last.pz) > 1.5;

@@ -177,12 +177,15 @@ const warnings = [];
 function warn(...a) { warnings.push(a.join(' ')); console.warn('[assets]', ...a); }
 
 async function loadGLTF(url) {
-  try {
-    return await new GLTFLoader().loadAsync(url);
-  } catch (err) {
-    warn('could not load', url, '-', err && err.message ? err.message : String(err));
-    return null;
+  // two tries: with several players' tabs opening at once a 6 MB fetch is occasionally dropped
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      return await new GLTFLoader().loadAsync(url);
+    } catch (err) {
+      if (attempt === 1) { warn('could not load', url, '-', err && err.message ? err.message : String(err)); return null; }
+    }
   }
+  return null;
 }
 
 /** Blender object names are globally unique, so they carry a '<model>__' prefix: strip it. */
