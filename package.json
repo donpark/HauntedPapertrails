@@ -1,9 +1,9 @@
 {
-  "name": "papertrails",
+  "name": "haunted-papertrails",
   "private": true,
   "version": "0.1.0",
   "type": "module",
-  "description": "Papertrails - a paper traveller walks across an endless pop-up book; multiplayer fork: ghosts possess anything, with positional voice (Three.js)",
+  "description": "HauntedPapertrails - a fork of Papertrails: share an endless pop-up book with ghosts that possess anything, with positional voice (Three.js)",
   "license": "MIT",
   "scripts": {
     "dev": "vite",

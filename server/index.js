@@ -1,4 +1,4 @@
-// Stand-alone Papertrails server: the built game (dist/), the multiplayer rooms on /mp, dropped pictures on /mp/media.
+// Stand-alone HauntedPapertrails server: the built game (dist/), the multiplayer rooms on /mp, dropped pictures on /mp/media.
 //   npm run build && npm start          (PORT=8080 HOST=0.0.0.0 DATA=server/data by default)
 // During development `npm run dev` serves the rooms from Vite's own server instead (vite.config.js).
 import http from 'node:http';
@@ -37,4 +37,4 @@ function serveStatic(req, res) {
 }
 
 attachRooms(server, { dataDir: DATA });
-server.listen(PORT, HOST, () => console.log(`[papertrails] http://${HOST}:${PORT}  (rooms on /mp, saved in ${DATA})`));
+server.listen(PORT, HOST, () => console.log(`[haunted-papertrails] http://${HOST}:${PORT}  (rooms on /mp, saved in ${DATA})`));
