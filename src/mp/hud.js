@@ -65,7 +65,7 @@ export function createHud() {
       if (view.equip) {
         h += `<div class="items">${items.map((it, i) => `<span class="${view.equip.includes(it.id) ? 'on' : ''}">${i + 1} ${esc(it.label)}</span>`).join('')}</div>`;
       }
-      h += `<div class="keys">E possess · F next · Q leave · 1–9 carry · R rustle · T mic · H hide</div>`;
+      h += `<div class="keys">E possess · F next · Q leave · 1–9 carry · R rustle · U or drop a picture · T mic · H hide</div>`;
       const key = h.replace(/<b data-pnum>\d+<\/b>/, '').replace(/width:\d+%/, '');
       if (key !== lastHtml) { box.innerHTML = h; lastHtml = key; }
       // fast-changing bits without rebuilding the card

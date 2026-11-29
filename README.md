@@ -14,7 +14,9 @@ This fork turns the walking toy into a world you share. It stays a single-player
 traveller**. The first person in a room walks it. Everyone else arrives as a **paper ghost** that floats through
 everything and talks with **positional voice**. A ghost with enough **power** can possess any standing thing near it:
 the traveller (when nobody walks it), a rabbit, a cat, a sheep, a tree, a house wall, a lamp post. Most people pick
-something that walks. Trees and houses are rooted, but they rustle when their player talks.
+something that walks. Trees and houses are rooted, but they rustle when their player talks. To play as something
+the world doesn't have, **drop a picture of it** onto the page: a photo of a bear stands up as a paper bear card,
+and any ghost can possess it and walk it.
 
 ```bash
 npm install
@@ -32,21 +34,33 @@ name, `?mp=0` plays alone. Without a room server the game plays exactly as befor
 | **Q** | leave your body (it stays where you left it) |
 | **1–9** | toggle what your body carries: lantern, ribbon, feather, leaf, shell, petal, snowflake, compass, pin |
 | **R** | rustle / hop (seen by everyone) |
+| **U** / drag a file | drop a picture or a short clip into the world where you point (needs a room server) |
 | **T** | mute or unmute your microphone (the first click or key asks for it) |
 | **H** | hide the overlay |
 | Tab | the atlas map (E no longer opens it) |
 
 **Power** (overlay bar): it refills while you are a ghost and drains while you hold a body. Walking drains it faster.
 Holding the traveller is free, but taking it over costs 40. An animal costs more the faster it moves: a cow 16,
-a hen 22, a rabbit 27, a cat 30. A rooted thing costs more the taller it is: a bush 14, a tall pine 24. When power
-runs out you slip out as a ghost.
+a hen 22, a rabbit 27, a cat 30. A rooted thing costs more the taller it is: a bush 14, a tall pine 24. A dropped
+picture costs 20 and walks at the traveller's speed. When power runs out you slip out as a ghost.
 Every number is in `src/core/config/mp.js`.
 
 **What is shared** (`server/rooms.js`): who is here and what they are; every body anyone has ever stepped into
-(where it stands, what it carries, who holds it); and the traveller's finds (scraps and lit lamps). Leave a ribbon
+(where it stands, what it carries, who holds it); every dropped picture (`server/media.js` stores the files); and
+the traveller's finds (scraps and lit lamps). Leave a ribbon
 on a rabbit and whoever possesses that rabbit next finds it still wearing the ribbon. The land itself is never sent.
 Every client grows the same world from the seed, so a body is named by its cell and spawn key (`a:<spawn key>` for
 an animal, `p:<cx>,<cz>:<flap>` for a piece, `traveller`).
+
+**Dropped pictures** follow PopUpRogue's user pop-ups and are cut with xikhar's
+[papercraft](https://github.com/xikhar/papercraft) kit (MIT, vendored in `src/vendor/papercraft`):
+
+- a picture with a transparent background is die-cut along its own outline, with a white border;
+- a picture on a plain background (a studio shot, a drawing on white) has that background cut away first;
+- any other photo, and every clip, becomes a photo print on white card; a clip plays on the card.
+
+The browser shrinks a picture to 768 px before uploading it, and clips are sent as-is up to 16 MB. Every player
+fetches the file by id and cuts the same card, which faces the camera and flips round to walk the other way.
 
 **Voice**: one WebRTC audio connection per pair of players, with signalling through the room server. Each remote
 voice goes through a Web Audio HRTF panner placed at the speaker's body every frame. You listen from your own body,
@@ -90,8 +104,10 @@ ribbon included. It also checks that voice connects both ways and comes from the
 | `src/mp/index.js` | the layer: room state, your body, possession, power, equipment, replicas, labels |
 | `src/mp/bodies.js` | skins (traveller, ghost, animal card, piece copy) and replicas of other players' bodies |
 | `src/mp/voice.js` | WebRTC mesh plus HRTF spatial audio |
+| `src/mp/media.js` | dropped pictures and clips: shrink, cut the background, upload, fetch, cut the paper card |
 | `src/mp/ghost.js`, `hud.js`, `equipment.js`, `net.js` | the ghost cut-out, the overlay, the icons over heads, the socket |
 | `server/rooms.js` | rooms, holds, persistence, signalling relay; `server/index.js` is the stand-alone server |
+| `server/media.js` | upload and download of dropped files (`/mp/media`, open CORS for a page on another host) |
 
 Your own body is always the game's own traveller controller, so the camera, tile streaming, animals and pickups all
 follow it. Possessing something changes what that controller looks like (`traveller.rig` wears the skin) and how it
@@ -100,6 +116,8 @@ network (`traveller.follow`). Changes to the original engine are kept small: per
 `player/traveller.js`; hiding, finding and copying one standing piece in `world/world.js`; hiding, finding and
 carding one animal in `life/animals.js`; only the traveller collects scraps and lamps (`game.canCollect`).
 
-**Not done yet:** touch controls for E/Q; remote players do not scare animals; a moved animal stands still once
+**Not done yet:** a real background remover for busy photos (now only plain backgrounds are cut away; an
+in-browser segmentation model would turn every bear photo into a die-cut bear); clips play without sound; no
+moderation of uploads (anyone in a room can drop a picture); touch controls for E/Q; remote players do not scare animals; a moved animal stands still once
 its player leaves (no AI of its own any more); voice is a mesh (past ~6 people use an SFU such as LiveKit); no
 accounts or auth (anyone with the URL can join a room).

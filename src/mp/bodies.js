@@ -21,6 +21,7 @@ export function thingName(look) {
   if (!look) return 'something';
   if (look.type === 'traveller') return 'the traveller';
   if (look.type === 'ghost') return 'a ghost';
+  if (look.type === 'media') { const n = String(look.name || 'picture'); return /[^s]s$/.test(n) ? 'some ' + n : (/^[aeiou]/.test(n) ? 'an ' : 'a ') + n; }
   const raw = String(look.type === 'animal' ? look.species : look.name || 'thing');
   const n = raw.replace(/(_(\d+|g\d+|x[bf]|[a-c]|front|back|side|rear|roof|left|right|top|base))+$/g, '').replace(/_/g, ' ').trim() || raw;
   if (/[^s]s$/.test(n)) return 'some ' + n; // flowers, crates, reeds
@@ -71,6 +72,26 @@ export function makeSkin(look, deps) {
         card.object.position.y = talkHop;
       },
       dispose: card.dispose,
+    };
+  }
+  if (look.type === 'media') {
+    // a dropped picture: a paper card that faces the lens, turns round (mirrors) to walk the other way and hops
+    const card = deps.media && deps.media.card(look);
+    if (!card) return null;
+    let left = false;
+    return {
+      kind: 'media', object: card.object, height: card.height,
+      update(dt, s) {
+        if (s.dirX < -0.2) left = true; else if (s.dirX > 0.2) left = false;
+        faceCamera(card.object, s.rigQ, Math.sin(s.t * 16) * 0.04 * s.talk + (s.rustle > 0 ? Math.sin(s.t * 12) * 0.08 * s.rustle : 0));
+        card.object.scale.x = left ? -1 : 1;
+        card.card.position.y = (s.moving ? Math.abs(Math.sin(s.phase)) * 0.035 : 0) + s.talk * 0.03 * Math.abs(Math.sin(s.t * 14));
+        if (card.video && card.video.paused) card.video.play().catch(() => {});
+      },
+      dispose() {
+        card.object.traverse((o) => { if (o.geometry) o.geometry.dispose(); [].concat(o.material || []).forEach((m) => { if (m.map) m.map.dispose(); m.dispose(); }); });
+        if (card.video) card.video.pause();
+      },
     };
   }
   if (look.type === 'piece') {

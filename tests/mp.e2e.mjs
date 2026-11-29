@@ -1,5 +1,5 @@
 // Two players in one room, in headless Chrome with fake microphones: ghosts, possession (a piece, the traveller, an
-// animal), walking, equipment that stays with a body, and positional voice both ways.
+// animal, a dropped picture), walking, equipment that stays with a body, and positional voice both ways.
 //   npm run dev            (or: npm run build && npm start, then pass http://127.0.0.1:8080/)
 //   npm run test:e2e [-- baseUrl [screenshotDir]]      CHROME=/path/to/chrome when not on macOS
 import fs from 'node:fs';
@@ -153,6 +153,42 @@ try {
     check(await mp(a, () => mp.body) === body3, 'Ana possessed the animal Ben left');
     check((await mp(a, (id) => mp.chars().find((c) => c.id === id), body3)).equip.includes('ribbon'), 'it still wears Ben\'s ribbon');
     await a.screenshot({ path: `${OUT}/5-ana-animal.png` });
+  }
+
+  // a dropped picture: Ben (a ghost) drops a bear drawn on white; its background is cut away; he possesses and walks it
+  await mp(b, () => { mp.power = 100; });
+  await b.evaluate(async () => {
+    const c = document.createElement('canvas'); c.width = 360; c.height = 420;
+    const g = c.getContext('2d');
+    g.fillStyle = '#ffffff'; g.fillRect(0, 0, 360, 420);
+    g.fillStyle = '#7a4a26';
+    for (const [x, y, r] of [[120, 70, 34], [240, 70, 34], [180, 130, 80], [180, 290, 115]]) { g.beginPath(); g.arc(x, y, r, 0, Math.PI * 2); g.fill(); }
+    g.fillStyle = '#2a1608'; g.beginPath(); g.arc(150, 120, 9, 0, 7); g.arc(210, 120, 9, 0, 7); g.fill();
+    const blob = await new Promise((r) => c.toBlob(r, 'image/png'));
+    const dt = new DataTransfer();
+    dt.items.add(new File([blob], 'brown_bear.png', { type: 'image/png' }));
+    const cv = document.querySelector('canvas');
+    cv.dispatchEvent(new DragEvent('drop', { dataTransfer: dt, clientX: innerWidth / 2 + 60, clientY: innerHeight / 2, bubbles: true, cancelable: true }));
+  });
+  let pic = null;
+  for (let i = 0; i < 40 && !pic; i++) { await sleep(250); pic = (await mp(a, () => mp.chars())).find((c) => c.kind === 'media'); }
+  check(!!pic && pic.look.cut === 1 && pic.look.name === 'brown bear', 'a dropped picture stands up for everyone, die-cut from its white background', JSON.stringify(pic && pic.look));
+  if (pic) {
+    let rp = null;
+    for (let i = 0; i < 30; i++) { rp = (await mp(b, () => mp.replicas())).find((r) => r.id === pic.id); if (rp && rp.shown) break; await sleep(250); }
+    await mp(b, (r) => { A.traveller.teleport(r.at[0] + 0.05, r.at[1] + 0.05); }, rp);
+    await sleep(400);
+    await mp(b, (id) => mp.aim(id), pic.id);
+    await b.keyboard.press('KeyE');
+    await sleep(800);
+    check(await mp(b, () => mp.body) === pic.id, 'Ben possessed the bear picture');
+    await mp(a, (r) => { A.traveller.teleport(r.at[0] - 0.8, r.at[1] + 0.6); A.follow.snap(A.traveller); }, rp);
+    await sleep(1500);
+    const q0 = (await mp(a, () => mp.replicas())).find((r) => r.id === pic.id);
+    await b.keyboard.down('KeyD'); await sleep(1000); await b.keyboard.up('KeyD'); await sleep(700);
+    const q1 = (await mp(a, () => mp.replicas())).find((r) => r.id === pic.id);
+    check(q0 && q1 && q1.shown && Math.hypot(q1.at[0] - q0.at[0], q1.at[1] - q0.at[1]) > 0.3, 'Ana sees the bear walk', JSON.stringify({ q0, q1 }));
+    await a.screenshot({ path: `${OUT}/6-ana-sees-ben-bear.png` });
   }
 } catch (err) {
   console.error('E2E error:', err);

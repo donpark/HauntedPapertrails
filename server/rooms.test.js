@@ -100,3 +100,24 @@ test('rooms persist bodies (not who holds them) to disk', async () => {
   assert.equal(again.chars.get('traveller').by, null);
   fs.rmSync(dir, { recursive: true, force: true });
 });
+
+test('a dropped picture becomes a body nobody holds; then a ghost can possess and walk it', () => {
+  const room = new Room({ key: 'main:6' });
+  const a = client(room, 'a');
+  const b = client(room, 'b');
+  const look = { type: 'media', media: 'abcdefghijk1', name: 'brown bear', w: 600, h: 400, cut: 1, video: 0 };
+  b.send({ t: 'drop', id: 'm:abcdefghijk1', def: { kind: 'media', look, x: 2, z: 3, h: 0 } });
+  const ch = a.last('char').char;
+  assert.equal(ch.kind, 'media');
+  assert.equal(ch.by, null);
+  assert.equal(ch.look.name, 'brown bear');
+  // a drop whose id does not match its picture, or a second drop of the same id, is ignored
+  const before = a.all('char').length;
+  b.send({ t: 'drop', id: 'm:zzzzzzzzzzzz', def: { kind: 'media', look } });
+  b.send({ t: 'drop', id: 'm:abcdefghijk1', def: { kind: 'media', look, x: 9, z: 9 } });
+  assert.equal(a.all('char').length, before);
+  b.send({ t: 'claim', id: 'm:abcdefghijk1' });
+  assert.equal(a.last('char').char.by, 'b');
+  b.send({ t: 'move', at: { x: 4, z: 5, h: 1 } });
+  assert.equal(room.chars.get('m:abcdefghijk1').x, 4); // pictures walk
+});

@@ -27,6 +27,19 @@ export const mp = {
     traveller: { cost: 40, hold: 0, walk: 0 },
     animal: { cost: 10, perSpeed: 14, hold: 0.6, walk: 0.9 }, // cost = cost + perSpeed * its speed (x the traveller's): mobility is dear
     piece: { cost: 8, perHeight: 12, hold: 0.4, walk: 0 }, // rooted: trees, houses, rocks ... cost grows with height
+    media: { cost: 20, hold: 0.5, walk: 0.7 }, // a dropped picture: it walks like the traveller
+  },
+
+  // ---- dropped pictures and clips (drag onto the page, or U) ------------------------------------------------------
+  media: {
+    height: 0.8, // world units: a little taller than the traveller (0.6)
+    maxWidth: 1.3,
+    speedMul: 1, // x the traveller's walking speed
+    maxPx: 768, // a picture is shrunk to this before upload
+    autoCut: true, // cut away a plain background (a studio shot), so the card is die-cut along the subject
+    pxPerUnit: 150, // print resolution of the card (in the card's own units: about 660 px tall)
+    maxImageMB: 4,
+    maxVideoMB: 16,
   },
 
   // ---- equipment --------------------------------------------------------------------------------------------------

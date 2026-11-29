@@ -169,7 +169,7 @@ async function boot() {
   render(0);
   // multiplayer joins once the traveller stands at the start, so a new room's traveller begins there
   if (params.get('mp') !== '0') {
-    try { mp = createMultiplayer({ scene, world, traveller, travellerSource, animals, follow, controls, assets, materials, lights, game, seed }); } catch (err) { console.error('[mp] off:', err); }
+    try { mp = createMultiplayer({ scene, renderer, world, traveller, travellerSource, animals, follow, controls, assets, materials, lights, game, seed }); } catch (err) { console.error('[mp] off:', err); }
   }
   // console / checks
   window.__atlas = { scene, renderer, world, traveller, animals, game, follow, controls, lights, daynight, life, state, bus, config: CONFIG, get mp() { return mp; } };

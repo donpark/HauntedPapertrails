@@ -12,7 +12,7 @@ import path from 'node:path';
 
 const num = (v, lo = -1e6, hi = 1e6) => (typeof v === 'number' && Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : 0);
 const str = (v, max = 64) => (typeof v === 'string' ? v.slice(0, max) : '');
-const ID_RX = /^(traveller|a:-?\d+|p:-?\d+,-?\d+:\d+)$/; // the traveller, an animal (spawn key), a piece (cell + flap)
+const ID_RX = /^(traveller|a:-?\d+|p:-?\d+,-?\d+:\d+|m:[a-z0-9]{12})$/; // the traveller, an animal (spawn key), a piece (cell + flap), a dropped picture
 
 /** Plain view of a body, as sent to clients. */
 const charView = (c) => ({ id: c.id, kind: c.kind, look: c.look, x: c.x, z: c.z, h: c.h, by: c.by, equip: c.equip });
@@ -89,7 +89,7 @@ export class Room {
   }
 
   newChar(id, def) {
-    const kind = def.kind === 'animal' || def.kind === 'piece' ? def.kind : 'traveller';
+    const kind = def.kind === 'animal' || def.kind === 'piece' || def.kind === 'media' ? def.kind : 'traveller';
     // a look is a handful of plain fields (species and coat, or the piece's cell and flap): nothing nested is kept
     const look = { type: kind };
     if (def.look && typeof def.look === 'object') {
@@ -141,6 +141,17 @@ export class Room {
         }
         if (typeof m.power === 'number') u.power = num(m.power, 0, 1000);
         this.hold(u, id);
+        break;
+      }
+      case 'drop': { // a picture someone dropped on the page stands up there as a new body nobody holds yet
+        const id = str(m.id, 40);
+        const def = m.def || {};
+        if (!/^m:[a-z0-9]{12}$/.test(id) || this.chars.has(id) || !def.look || def.look.media !== id.slice(2)) break;
+        if (this.chars.size >= 4000) { u.send(JSON.stringify({ t: 'deny', id, reason: 'full' })); break; }
+        const c = this.newChar(id, { ...def, kind: 'media' });
+        this.chars.set(id, c);
+        this.broadcast({ t: 'char', char: charView(c) });
+        this.save();
         break;
       }
       case 'leave': { // out of the body, back to a ghost

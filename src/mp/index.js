@@ -20,9 +20,10 @@ import { createVoice } from './voice.js';
 import { createHud } from './hud.js';
 import { createEquipmentArt } from './equipment.js';
 import { makeSkin, createReplica, thingName, rigQuaternion, standingAt } from './bodies.js';
+import { createMediaLibrary, prepareFile } from './media.js';
 
 const hypot2 = (a, b) => Math.sqrt(a * a + b * b);
-const kindOf = (look) => (look.type === 'animal' ? 'animal' : look.type === 'piece' ? 'piece' : 'traveller');
+const kindOf = (look) => (look.type === 'animal' || look.type === 'piece' || look.type === 'media' ? look.type : 'traveller');
 
 function identity(params) {
   const M = CONFIG.mp;
@@ -41,7 +42,7 @@ function identity(params) {
   return { uid, name: name.slice(0, 24), color: M.colors[(h >>> 4) % M.colors.length] };
 }
 
-export function createMultiplayer({ scene, world, traveller, travellerSource, animals, follow, controls, assets, materials, lights, game, seed }) {
+export function createMultiplayer({ scene, renderer, world, traveller, travellerSource, animals, follow, controls, assets, materials, lights, game, seed }) {
   const M = CONFIG.mp;
   const P = M.power;
   const params = new URLSearchParams(location.search);
@@ -53,6 +54,7 @@ export function createMultiplayer({ scene, world, traveller, travellerSource, an
   const configured = params.get('server') || import.meta.env.VITE_MP_SERVER || '';
   const base = configured || `${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${M.path}`;
   const url = `${base}${base.includes('?') ? '&' : '?'}room=${encodeURIComponent(roomName)}&seed=${seed}`;
+  const mediaBase = base.split('?')[0].replace(/^ws/, 'http').replace(/\/$/, '') + '/media'; // dropped pictures, same server
 
   const users = new Map(); // uid -> { uid, name, color, body, at, power }
   const chars = new Map(); // id -> { id, kind, look, x, z, h, by, equip }
@@ -81,7 +83,8 @@ export function createMultiplayer({ scene, world, traveller, travellerSource, an
   const voice = createVoice({ net, myUid: () => uid });
   const hud = createHud();
   const equipArt = createEquipmentArt({ scene });
-  const deps = { world, animals, travellerSource };
+  const media = createMediaLibrary({ renderer, base: mediaBase });
+  const deps = { world, animals, travellerSource, media };
 
   // ---- your own body ------------------------------------------------------------------------------------------------
   const local = {
@@ -107,7 +110,7 @@ export function createMultiplayer({ scene, world, traveller, travellerSource, an
     tu.ghost = look.type === 'ghost';
     tu.steps = look.type !== 'ghost' && look.type !== 'piece';
     tu.rooted = look.type === 'piece';
-    tu.speedMul = look.type === 'ghost' ? M.ghost.speedMul : look.type === 'animal' && animals ? animals.speedFor(look.species) : 1;
+    tu.speedMul = look.type === 'ghost' ? M.ghost.speedMul : look.type === 'animal' && animals ? animals.speedFor(look.species) : look.type === 'media' ? M.media.speedMul : 1;
     if (skin) {
       if (skin.kind === 'ghost') skin.object.traverse((o) => { o.castShadow = false; });
       traveller.rig.add(skin.object);
@@ -153,6 +156,7 @@ export function createMultiplayer({ scene, world, traveller, travellerSource, an
     if (look.type === 'traveller') return P.traveller.cost;
     if (look.type === 'animal') return Math.round(P.animal.cost + P.animal.perSpeed * (animals ? animals.speedFor(look.species) : 1));
     if (look.type === 'piece') return Math.round(P.piece.cost + P.piece.perHeight * Math.min(3, look.top || 1));
+    if (look.type === 'media') return P.media.cost;
     return 0;
   }
   function drainOf(c, moving) {
@@ -367,11 +371,51 @@ export function createMultiplayer({ scene, world, traveller, travellerSource, an
     if (e.code === 'KeyE') possess();
     else if (e.code === 'KeyQ') { if (myBody) leaveBody(); else if (myBody === null) hud.flash('You are already a ghost'); }
     else if (e.code === 'KeyR') rustle();
+    else if (e.code === 'KeyU') picker.click();
     else if (e.code === 'KeyF') { if (candidates.length > 1) { pick = (pick + 1) % candidates.length; pickId = candidates[pick].id; } }
     else if (e.code === 'KeyT') { const on = voice.toggleMic(); hud.flash(voice.micState === 'on' ? (on ? 'Microphone on' : 'Microphone muted') : 'Asking for the microphone'); }
     else if (e.code === 'KeyH') hud.toggle();
     else if (/^Digit[1-9]$/.test(e.code)) toggleItem(+e.code.slice(5) - 1);
   });
+
+  // ---- dropping pictures and clips: drag files onto the page, or U for a file picker ---------------------------------
+  const picker = document.createElement('input');
+  picker.type = 'file'; picker.accept = 'image/*,video/*'; picker.multiple = true; picker.style.display = 'none';
+  document.body.appendChild(picker);
+  picker.onchange = () => { addFiles([...picker.files], null); picker.value = ''; };
+  const hasFiles = (e) => e.dataTransfer && [...(e.dataTransfer.types || [])].includes('Files');
+  window.addEventListener('dragover', (e) => { if (hasFiles(e)) { e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; } });
+  window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); addFiles([...e.dataTransfer.files], e); });
+  const _ray = new THREE.Raycaster();
+  const _ndc = new THREE.Vector2();
+  const _ground = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
+  const _hit = new THREE.Vector3();
+  /** Where a dropped file stands: the page under the pointer (when it is near you), else a step in front of you. */
+  function dropPoint(ev, i) {
+    const p = traveller.position;
+    if (ev) {
+      _ndc.set((ev.clientX / window.innerWidth) * 2 - 1, -(ev.clientY / window.innerHeight) * 2 + 1);
+      _ray.setFromCamera(_ndc, follow.camera);
+      if (_ray.ray.intersectPlane(_ground, _hit) && Math.hypot(_hit.x - p.x, _hit.z - p.z) < 8) return { x: _hit.x + i * 0.5, z: _hit.z };
+    }
+    const md = traveller.moveDir;
+    return { x: p.x + md.x * 0.7 + i * 0.5, z: p.z + md.z * 0.7 };
+  }
+  async function addFiles(files, ev) {
+    if (!net.open || myBody === undefined) { hud.flash('Dropping pictures needs a room server'); return; }
+    let i = 0;
+    for (const f of files) {
+      try {
+        hud.flash(`Cutting out ${f.name} …`);
+        const prep = await prepareFile(f);
+        const id = await media.upload(prep);
+        const at = dropPoint(ev, i++);
+        const look = { type: 'media', media: id, name: prep.name, w: prep.w, h: prep.h, cut: prep.cut ? 1 : 0, video: prep.kind === 'video' ? 1 : 0 };
+        net.send('drop', { id: 'm:' + id, def: { kind: 'media', look, x: at.x, z: at.z, h: 0 } });
+        hud.flash(`${thingName(look)} popped up${myBody === null ? ' — E to possess it' : ' — leave your body (Q) to possess it'}`);
+      } catch (err) { hud.flash(err.message || String(err)); }
+    }
+  }
 
   // ---- candidate ring -------------------------------------------------------------------------------------------------
   const ringGeo = new THREE.RingGeometry(0.86, 1, 48);
@@ -518,6 +562,7 @@ export function createMultiplayer({ scene, world, traveller, travellerSource, an
     aim(id) { const i = candidates.findIndex((c) => c.id === id); if (i >= 0) { pick = i; pickId = id; } return i >= 0; },
     replicas: () => [...replicas.values()].map((r) => ({ id: r.id, type: r.look.type, shown: r.shown, at: r.position ? [+r.position.x.toFixed(2), +r.position.z.toFixed(2)] : null })),
     voice: () => voice.stats(),
+    _replicas: replicas, // console debugging
     possess, leave: () => leaveBody(), toggleItem, rustle,
     dispose() { net.close(); voice.dispose(); },
   };
